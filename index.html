@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optimizador de imágenes</title>
+<style>
+  :root { --fondo:#f4f6fa; --carta:#fff; --texto:#1c2230; --suave:#677085; --borde:#e0e4ec; --acento:#2563eb; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--fondo); color:var(--texto); }
+  header { padding:22px 20px 6px; max-width:1040px; margin:auto; } header h1 { margin:0; font-size:24px; } header p { margin:4px 0 0; color:var(--suave); }
+  main { max-width:1040px; margin:auto; padding:14px 20px 40px; }
+  .carta { background:var(--carta); border:1px solid var(--borde); border-radius:12px; padding:18px; margin-bottom:16px; }
+  .zona { display:block; border:2px dashed #c5cde0; border-radius:12px; padding:36px; text-align:center; color:var(--suave); cursor:pointer; font-size:17px; }
+  .zona.encima { border-color:var(--acento); background:#eef3ff; }
+  .opciones { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; align-items:end; }
+  @media (max-width:800px){ .opciones { grid-template-columns:1fr 1fr; } }
+  label { display:block; font-size:13px; font-weight:600; color:var(--suave); margin-bottom:4px; }
+  input, select { width:100%; padding:8px 10px; border:1px solid var(--borde); border-radius:8px; font:inherit; background:#fff; color:inherit; }
+  input[type=range] { padding:0; }
+  .b { border:0; border-radius:8px; padding:10px 16px; font:inherit; font-weight:600; cursor:pointer; background:var(--acento); color:#fff; }
+  .b:disabled { opacity:.5; cursor:default; }
+  .sec { background:#e8efff; color:var(--acento); }
+  .resumen { display:flex; gap:18px; align-items:center; flex-wrap:wrap; margin-top:14px; }
+  .resumen b.ahorro { color:var(--ok); font-size:22px; }
+  .lista { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .item { border:1px solid var(--borde); border-radius:10px; overflow:hidden; background:#fff; font-size:13px; }
+  .item .img { height:140px; background:#eef1f6 center/contain no-repeat; }
+  .item .info { padding:8px 10px; }
+  .item .nombre { font-weight:600; word-break:break-all; }
+  .item input { padding:4px 6px; font-size:13px; margin-top:4px; }
+  .item .datos { color:var(--suave); margin-top:4px; display:flex; justify-content:space-between; }
+  .item .datos b { color:var(--ok); }
+  .item .datos b.peor { color:#b45309; }
+  .item a { color:var(--acento); font-weight:600; text-decoration:none; }
+  .pend { opacity:.5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🖼️ Optimizador de imágenes</h1>
+  <p>Reduce el tamaño de tus fotos para webs y redes, las pasa a WebP o JPG y les pone un nombre limpio para Google. Todo pasa en tu navegador: no se sube nada.</p>
+</header>
+<main>
+  <div class="carta">
+    <label class="zona" id="zona">📥 Arrastra aquí tus imágenes (JPG, PNG, WebP, GIF, BMP) o pulsa para elegirlas<input type="file" id="archivos" accept="image/*" multiple hidden></label>
+  </div>
+  <div class="carta">
+    <div class="opciones">
+      <div><label>Formato</label><select id="formato"><option value="image/webp">WebP (recomendado)</option><option value="image/jpeg">JPG</option><option value="image/png">PNG (sin pérdida)</option></select></div>
+      <div><label>Calidad: <span id="calTxt">80</span> %</label><input type="range" id="calidad" min="40" max="95" value="80"></div>
+      <div><label>Ancho máximo (px)</label><select id="ancho"><option value="0">Sin cambiar</option><option value="2560">2560 (fondo grande)</option><option value="1920" selected>1920 (web normal)</option><option value="1280">1280</option><option value="1080">1080 (Instagram)</option><option value="800">800 (tienda online)</option><option value="400">400 (miniatura)</option></select></div>
+      <div><label>Nombre base (opcional)</label><input id="base" placeholder="corte-pelo-degradado"></div>
+      <div><label>&nbsp;</label><label style="display:flex;gap:6px;align-items:center;color:var(--texto);font-weight:400;font-size:14px;margin:0"><input type="checkbox" id="numerar" style="width:auto"> Numerar (-1, -2…)</label></div>
+    </div>
+    <div class="resumen">
+      <button class="b" id="zip" disabled>⬇ Descargar todas (.zip)</button>
+      <button class="b sec" id="limpiar">Vaciar</button>
+      <span id="totales" style="color:var(--suave)">Sin imágenes todavía.</span>
+    </div>
+  </div>
+  <div class="lista" id="lista"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let items = [];        // { file, nombre, url, blob, w, h, estado }
+const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+const ext = t => ({ 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' }[t]);
+// nombre amigable para Google: minúsculas, sin tildes, con guiones
+const slug = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ñ/g, 'n')
+  .replace(/\.[a-z0-9]+$/, '').replace(/(img|dsc|pxl|whatsapp image|screenshot|captura de pantalla)[\s_-]*/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'imagen';
+
+// ---------- entrada ----------
+function añadir(files) {
+  [...files].filter(f => f.type.startsWith('image/')).forEach(f => items.push({ file: f, id: crypto.randomUUID(), estado: 'pend' }));
+  procesarTodo();
+}
+$('archivos').onchange = e => { añadir(e.target.files); e.target.value = ''; };
+const zona = $('zona');
+zona.ondragover = e => { e.preventDefault(); zona.classList.add('encima'); };
+zona.ondragleave = () => zona.classList.remove('encima');
+zona.ondrop = e => { e.preventDefault(); zona.classList.remove('encima'); añadir(e.dataTransfer.files); };
+document.addEventListener('paste', e => añadir([...e.clipboardData.files]));
+
+// ---------- procesado ----------
+let trabajo = 0;
+async function procesarTodo() {
+  const yo = ++trabajo;
+  nombrar(); pintar();
+  for (const it of items) {
+    if (yo !== trabajo) return;          // cambió una opción: se reinicia
+    it.estado = 'pend'; await procesar(it); pintar();
+  }
+}
+async function procesar(it) {
+  const bmp = await createImageBitmap(it.file).catch(() => null);
+  if (!bmp) { it.estado = 'error'; return; }
+  const max = +$('ancho').value, esc = max && bmp.width > max ? max / bmp.width : 1;
+  const w = Math.round(bmp.width * esc), h = Math.round(bmp.height * esc);
+  const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d');
+  const tipo = $('formato').value;
+  if (tipo === 'image/jpeg') { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); }    // JPG no tiene transparencia
+  g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, w, h); bmp.close();
+  let blob = await cv.convertToBlob({ type: tipo, quality: +$('calidad').value / 100 });
+  if (blob.type !== tipo) { it.estado = 'error'; it.msg = 'Tu navegador no sabe crear ' + ext(tipo).toUpperCase(); return; }
+  if (it.url) URL.revokeObjectURL(it.url);
+  Object.assign(it, { blob, w, h, url: URL.createObjectURL(blob), estado: 'ok' });
+}
+function nombrar() {
+  const base = slug($('base').value || ''), usar = $('base').value.trim(), num = $('numerar').checked || (usar && items.length > 1);
+  const usados = new Set();
+  items.forEach((it, i) => {
+    if (it.manual) { usados.add(it.nombre); return; }
+    let n = usar ? base : slug(it.file.name);
+    if (num && usar) n += '-' + (i + 1);
+    let final = n, k = 2; while (usados.has(final)) final = `${n}-${k++}`;
+    usados.add(final); it.nombre = final;
+  });
+}
+['formato', 'calidad', 'ancho'].forEach(id => $(id).onchange = procesarTodo);
+$('calidad').oninput = () => $('calTxt').textContent = $('calidad').value;
+['base', 'numerar'].forEach(id => $(id).oninput = () => { items.forEach(i => i.manual = false); nombrar(); pintar(); });
+
+// ---------- pintar ----------
+function pintar() {
+  const ok = items.filter(i => i.estado === 'ok'), antes = ok.reduce((s, i) => s + i.file.size, 0), despues = ok.reduce((s, i) => s + i.blob.size, 0);
+  $('totales').innerHTML = items.length ? `${ok.length}/${items.length} listas · ${kb(antes)} → <b>${kb(despues)}</b> · ahorro <b class="ahorro">${antes ? Math.round((1 - despues / antes) * 100) : 0} %</b>` : 'Sin imágenes todavía.';
+  $('zip').disabled = !ok.length;
+  const e = ext($('formato').value);
+  $('lista').innerHTML = items.map(it => {
+    if (it.estado === 'error') return `<div class="item"><div class="info"><div class="nombre">${it.file.name}</div><div style="color:#b91c1c">${it.msg || 'No se puede leer esta imagen.'}</div></div></div>`;
+    const ok = it.estado === 'ok', pct = ok ? Math.round((1 - it.blob.size / it.file.size) * 100) : 0;
+    return `<div class="item ${ok ? '' : 'pend'}"><div class="img" style="background-image:url(${ok ? it.url : ''})"></div><div class="info">
+      <input data-nombre="${it.id}" value="${it.nombre}" title="Nombre del archivo">
+      <div class="datos"><span>${ok ? `${it.w}×${it.h}` : 'procesando…'}</span><span>${kb(it.file.size)} → ${ok ? `<b class="${pct < 0 ? 'peor' : ''}">${kb(it.blob.size)}</b>` : '…'}</span></div>
+      ${ok ? `<div class="datos"><span>${pct < 0 ? 'Ocupa más: prueba otro formato' : `−${pct} %`}</span><a href="${it.url}" download="${it.nombre}.${e}">⬇ Bajar</a></div>` : ''}</div></div>`;
+  }).join('');
+}
+$('lista').onchange = e => {
+  const id = e.target.dataset.nombre; if (!id) return;
+  const it = items.find(i => i.id === id); it.nombre = slug(e.target.value); it.manual = true; pintar();
+};
+$('limpiar').onclick = () => { items.forEach(i => i.url && URL.revokeObjectURL(i.url)); items = []; trabajo++; pintar(); };
+
+// ---------- ZIP (sin comprimir: las imágenes ya están comprimidas) ----------
+const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+async function crearZip(archivos) {
+  const partes = [], central = []; let off = 0;
+  const d = new Date(), hora = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dia = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const { nombre, blob } of archivos) {
+    const datos = new Uint8Array(await blob.arrayBuffer()), n = new TextEncoder().encode(nombre), crc = crc32(datos);
+    const loc = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, hora, 2], [12, dia, 2], [14, crc, 4], [18, datos.length, 4], [22, datos.length, 4], [26, n.length, 2], [28, 0, 2]]
+      .forEach(([o, v, t]) => t === 4 ? loc.setUint32(o, v, true) : loc.setUint16(o, v, true));
+    const cen = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, hora, 2], [14, dia, 2], [16, crc, 4], [20, datos.length, 4], [24, datos.length, 4], [28, n.length, 2],
+     [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, t]) => t === 4 ? cen.setUint32(o, v, true) : cen.setUint16(o, v, true));
+    partes.push(loc, n, datos); central.push(cen, n); off += 30 + n.length + datos.length;
+  }
+  const tam = central.reduce((s, x) => s + x.byteLength, 0), fin = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, archivos.length, 2], [10, archivos.length, 2], [12, tam, 4], [16, off, 4], [20, 0, 2]]
+    .forEach(([o, v, t]) => t === 4 ? fin.setUint32(o, v, true) : fin.setUint16(o, v, true));
+  return new Blob([...partes, ...central, fin], { type: 'application/zip' });
+}
+$('zip').onclick = async () => {
+  const e = ext($('formato').value);
+  const zip = await crearZip(items.filter(i => i.estado === 'ok').map(i => ({ nombre: `${i.nombre}.${e}`, blob: i.blob })));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = 'imagenes-optimizadas.zip'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+pintar();
+</script>
+</body>
+</html>
